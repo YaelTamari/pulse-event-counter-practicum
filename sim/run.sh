@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Basic run script (Questa): compiles files.f plus one test, then runs it.
+# Run script (Questa): compiles sim/files.f and runs one test by name.
 #
-# Usage:   bash sim/run.sh <test_name> [waves] [seed=<n>]
-# Example: bash sim/run.sh threshold_basic
-#          bash sim/run.sh threshold_basic waves seed=7
+# Usage:   bash sim/run.sh <test_name> [waves] [seed=<n>] [driver_only]
+# Example: bash sim/run.sh smoke
+#          bash sim/run.sh c2 waves seed=7
+#          bash sim/run.sh smoke driver_only
 #
-# The test is the file tests/<test_name>.sv.
+# The test is selected with +TEST=<test_name> inside tb_top
+# (tests/test_<name>.svh is included by tb_top, not compiled here).
 # Works from the repo root, from sim/, and on EDA Playground,
 # where all files sit in one folder without sub-folders.
 
@@ -13,16 +15,18 @@ set -eo pipefail
 
 TEST="$1"
 if [ -z "$TEST" ]; then
-  echo "Usage: bash sim/run.sh <test_name> [waves] [seed=<n>]"
+  echo "Usage: bash sim/run.sh <test_name> [waves] [seed=<n>] [driver_only]"
   exit 1
 fi
 
 WAVES=0
 SEED=1
+DEFINES=()
 for arg in "${@:2}"; do
   case "$arg" in
-    waves)  WAVES=1 ;;
-    seed=*) SEED="${arg#seed=}" ;;
+    waves)       WAVES=1 ;;
+    seed=*)      SEED="${arg#seed=}" ;;
+    driver_only) DEFINES+=("+define+DRIVER_ONLY") ;;
     *) echo "Unknown option: $arg"; exit 1 ;;
   esac
 done
@@ -31,17 +35,23 @@ done
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 if [ -d "$SCRIPT_DIR/../rtl" ]; then
   ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+  FLAT=0
 else
   ROOT="$SCRIPT_DIR"
+  FLAT=1
 fi
 FILELIST="$SCRIPT_DIR/files.f"
 
-# Use a path as written if it exists; otherwise look for the bare file name (EDA Playground)
-resolve() {
-  if   [ -f "$ROOT/$1" ];          then echo "$ROOT/$1"
-  elif [ -f "$ROOT/$(basename "$1")" ]; then echo "$ROOT/$(basename "$1")"
-  else echo "File not found: $1" >&2; return 1
-  fi
+# Expand one files.f entry (a path or a pattern such as tb/sva/sva_*.sv).
+# On EDA Playground only the file name part is used.
+expand() {
+  local pat="$1"
+  [ "$FLAT" = 1 ] && pat="$(basename "$pat")"
+  local found=0
+  for f in $ROOT/$pat; do
+    if [ -f "$f" ]; then echo "$f"; found=1; fi
+  done
+  [ "$found" = 1 ] || echo "WARNING: skipped, not found: $1" >&2
 }
 
 SRCS=()
@@ -49,18 +59,25 @@ while IFS= read -r line || [ -n "$line" ]; do
   line="${line%$'\r'}"                       # tolerate Windows line endings
   line="$(echo "$line" | sed 's#//.*##' | xargs)"
   [ -z "$line" ] && continue
-  SRCS+=("$(resolve "$line")")
+  while IFS= read -r f; do
+    [ -n "$f" ] && SRCS+=("$f")
+  done < <(expand "$line")
 done < "$FILELIST"
-SRCS+=("$(resolve "tests/$TEST.sv")")
+
+if [ "$FLAT" = 1 ]; then
+  INCDIRS=("+incdir+$ROOT")
+else
+  INCDIRS=("+incdir+$ROOT/tb" "+incdir+$ROOT/tests")
+fi
 
 OUT="$ROOT/sim/out/$TEST"
-[ -d "$ROOT/sim" ] || OUT="$ROOT/out/$TEST"
+[ "$FLAT" = 1 ] && OUT="$ROOT/out/$TEST"
 mkdir -p "$OUT"
 cd "$OUT"
 
-echo "=== Compile: ${#SRCS[@]} files, test=$TEST, seed=$SEED, waves=$WAVES"
+echo "=== Compile: ${#SRCS[@]} files, test=$TEST, seed=$SEED, waves=$WAVES ${DEFINES[*]}"
 vlib work
-vlog -sv -work work "${SRCS[@]}" | tee compile.log
+vlog -sv -timescale 1ns/1ps -work work "${INCDIRS[@]}" "${DEFINES[@]}" "${SRCS[@]}" | tee compile.log
 
 if [ "$WAVES" = 1 ]; then
   VOPT="-voptargs=+acc"
