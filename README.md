@@ -29,7 +29,7 @@ docs/      spec decisions, bug log
 תרגיל PR ראשון: כל אחת מוסיפה את שמה בענף משלה.
 
 - 
-- 
+- Noa Galer
 - 
 - 
 
