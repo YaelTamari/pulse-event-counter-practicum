@@ -1,0 +1,22 @@
+# Simulation outputs
+sim/work/
+sim/out/
+*.log
+*.wlf
+*.vcd
+*.fst
+*.vpd
+*.ucdb
+transcript
+*.vvp
+obj_dir/
+csrc/
+simv*
+xcelium.d/
+INCA_libs/
+
+# Editor / OS junk
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
